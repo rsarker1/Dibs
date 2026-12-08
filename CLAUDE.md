@@ -1,3 +1,7 @@
+# Workflow
+- Spec: docs/SPEC.md. Work is tracked in GitHub Issues.
+- Before continuing a ticket, read its latest comment and `git log main..HEAD`.
+
 ## Agent skills
 
 ### Issue tracker

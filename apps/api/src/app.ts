@@ -1,5 +1,6 @@
 import Fastify, { type FastifyInstance } from "fastify";
 import type { Pool } from "pg";
+import { draftRoutes } from "./draft.js";
 import { sessionRoutes } from "./sessions.js";
 
 export interface AppDeps {
@@ -32,6 +33,7 @@ export function buildApp({ pool, logger = false }: AppDeps): FastifyInstance {
   });
 
   sessionRoutes(app, pool);
+  draftRoutes(app, pool);
 
   return app;
 }

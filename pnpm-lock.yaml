@@ -209,6 +209,9 @@ importers:
 
   apps/api:
     dependencies:
+      '@dibs/split-math':
+        specifier: workspace:*
+        version: link:../../packages/split-math
       fastify:
         specifier: ^5.12.8
         version: 5.12.8
@@ -231,6 +234,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@dibs/split-math':
+        specifier: workspace:*
+        version: link:../../packages/split-math
       react:
         specifier: ^19.3.1
         version: 19.3.1

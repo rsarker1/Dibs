@@ -3,3 +3,10 @@ export { allocate } from "./allocate.js";
 export { expandUnits } from "./expand-units.js";
 export { tipCents, type Tip } from "./tip-cents.js";
 export { formatCents, parseCents } from "./cents-text.js";
+export {
+  computeSplit,
+  type ClaimedUnit,
+  type ParticipantSplit,
+  type SplitInput,
+  type SplitResult,
+} from "./compute-split.js";

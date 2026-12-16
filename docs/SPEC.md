@@ -175,8 +175,8 @@ Input: units (`id`, `amountCents`), claims, participants (`id`, `joinSeq`), tax,
 
 - **Reconciliation:** Σ totals (including `UNCLAIMED`) == G exactly.
 - **Fairness bound:** each party's total is within 1¢ of its exact rational share (floor or ceil).
-- **Determinism:** the same input gives the same output, and the order of claims or units in the input doesn't change the result.
-- **Monotonicity:** claiming an additional unit never decreases your total.
+- **Determinism:** the same input gives the same output, and the order of claims or units in the input doesn't change any total. (Each participant's list of claimed units follows the input unit order, so callers control display order.)
+- **Monotonicity:** claiming an additional unit never decreases your exact share, and never decreases your rounded total by more than 1¢. (A strict "never decreases your total" can't hold together with the fairness bound: claiming lowers other claimers' shares, which can hand them the leftover cent. This is the Balinski–Young impossibility for apportionment.)
 - `expandUnits` parts sum to the line total and differ by at most 1¢.
 - With no tax, service or tip, each person's total equals the rounded exact item share.
 

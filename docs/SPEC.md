@@ -190,8 +190,8 @@ Input: units (`id`, `amountCents`), claims, participants (`id`, `joinSeq`), tax,
 
 ### 6.1 Host creates a session
 
-1. `POST /api/sessions` → `{sessionId, joinToken, hostToken}`. The host's participant row is created (`join_seq = 0`). The host enters a display name.
-2. The host link is `/s/{joinToken}#host={hostToken}`. The token is in the URL **fragment**, so it never reaches server or ALB logs. The web app saves it in `localStorage` for that session.
+1. The host enters a display name, then `POST /api/sessions {displayName}` → `{sessionId, joinToken, hostToken}`. The host's participant row is created (`join_seq = 0`).
+2. The host link is `/s/{joinToken}#host={hostToken}`. The token is in the URL **fragment**, so it never reaches server or ALB logs. The web app saves it in `localStorage` for that session, then removes the fragment from the address bar, so a host who copies the URL to share it doesn't hand out host rights. On a browser that hasn't seen the session, `GET /api/join/:joinToken` resolves the session id.
 
 ### 6.2 Receipt upload and parsing
 
@@ -266,6 +266,7 @@ PUT    /api/sessions/:id/draft                         replace draft lines + amo
 POST   /api/sessions/:id/confirm                       draft → open (host)
 POST   /api/sessions/:id/participants                  join (open)
 GET    /api/sessions/:id/snapshot                      current state (any token)
+GET    /api/join/:joinToken                            → {sessionId} (no token; for opening /s/{joinToken} links)
 POST   /api/sessions/:id/actions                       all open/locked mutations (below)
 GET    /ws?session=:id&token=…                         push channel
 ```

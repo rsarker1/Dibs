@@ -19,6 +19,6 @@ describe("GET /api/health", () => {
     const body = res.json<HealthResponse>();
     expect(body.status).toBe("ok");
     expect(body.database.serverVersion).toMatch(/^16\./);
-    expect(body.database.latestMigration).toMatch(/_init$/);
+    expect(body.database.latestMigration).toMatch(/^\d+_[a-z-]+$/);
   });
 });

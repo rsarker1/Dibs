@@ -1,0 +1,12 @@
+# Dev image for the Compose stack: dependencies baked in, source bind-mounted for live reload.
+FROM node:26-slim
+RUN npm install -g pnpm@12.26.0
+WORKDIR /app
+
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY apps/api/package.json apps/api/
+COPY apps/web/package.json apps/web/
+COPY packages/split-math/package.json packages/split-math/
+RUN pnpm install --frozen-lockfile
+
+COPY . .

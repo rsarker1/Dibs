@@ -10,3 +10,14 @@ export {
   type SplitInput,
   type SplitResult,
 } from "./compute-split.js";
+export { formatBps, parsePercentBps } from "./percent-text.js";
+export {
+  checkDraft,
+  LIMITS,
+  mergeLines,
+  type CheckStatus,
+  type Draft,
+  type DraftChecks,
+  type DraftLine,
+  type LimitViolation,
+} from "./draft.js";

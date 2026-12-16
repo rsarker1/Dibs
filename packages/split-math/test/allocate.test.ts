@@ -34,6 +34,10 @@ describe("allocate", () => {
     expect(allocate(100, [1n, 2n, 3n], [2, 1, 0])).toEqual([17, 33, 50]);
   });
 
+  it("returns all zeros for a zero total, even when every weight is zero", () => {
+    expect(allocate(0, [0n, 0n, 0n], [0, 1, 2])).toEqual([0, 0, 0]);
+  });
+
   it("gives zero-weight parts nothing", () => {
     expect(allocate(999, [0n, 5n, 0n], [0, 1, 2])).toEqual([0, 999, 0]);
   });

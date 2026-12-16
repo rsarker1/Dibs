@@ -1,5 +1,5 @@
 import { divMod } from "./divide.js";
-import { assertCents } from "./validate.js";
+import { assertCents, at } from "./validate.js";
 
 /**
  * Largest-remainder allocation. Splits `totalCents` into parts proportional to `weights`
@@ -23,20 +23,17 @@ export function allocate(totalCents: number, weights: bigint[], tieOrder: number
 
   const shares = weights.map((weight, index) => {
     const { quotient, remainder } = divMod(total * weight, weightSum);
-    return { index, quotient, remainder, tie: tieOrder[index] ?? 0 };
+    return { index, quotient, remainder, tie: at(tieOrder, index) };
   });
 
+  // Fewer leftover cents than parts: each part gets at most one.
   const allocated = shares.reduce((sum, s) => sum + s.quotient, 0n);
-  let leftover = Number(total - allocated);
-
-  const byPriority = [...shares].sort((a, b) =>
-    a.remainder !== b.remainder ? (b.remainder > a.remainder ? 1 : -1) : a.tie - b.tie || a.index - b.index,
+  const leftover = Number(total - allocated);
+  const winners = new Set(
+    [...shares]
+      .sort((a, b) => (a.remainder === b.remainder ? a.tie - b.tie : a.remainder < b.remainder ? 1 : -1))
+      .slice(0, leftover)
+      .map((s) => s.index),
   );
-  const parts = shares.map((s) => Number(s.quotient));
-  for (const share of byPriority) {
-    if (leftover === 0) break;
-    parts[share.index] = (parts[share.index] ?? 0) + 1;
-    leftover -= 1;
-  }
-  return parts;
+  return shares.map((s) => Number(s.quotient) + (winners.has(s.index) ? 1 : 0));
 }

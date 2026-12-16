@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { ApiError, fetchSnapshot, lookupSessionId, type Snapshot } from "./api";
+import { DraftReview } from "./DraftReview";
 import { adoptHostTokenFromFragment, loadHostCredentials, saveHostCredentials } from "./credentials";
 
 type State =
@@ -8,7 +9,7 @@ type State =
   | { kind: "not-found" }
   | { kind: "rejected" }
   | { kind: "error" }
-  | { kind: "ready"; snapshot: Snapshot };
+  | { kind: "ready"; snapshot: Snapshot; sessionId: string; hostToken: string };
 
 export function SessionPage({ joinToken }: { joinToken: string }) {
   const [state, setState] = useState<State>({ kind: "loading" });
@@ -43,7 +44,7 @@ export function SessionPage({ joinToken }: { joinToken: string }) {
         saveHostCredentials(joinToken, { ...credentials, sessionId });
       }
       const snapshot = await fetchSnapshot(sessionId, credentials.hostToken, signal);
-      setState({ kind: "ready", snapshot });
+      setState({ kind: "ready", snapshot, sessionId, hostToken: credentials.hostToken });
     })().catch((err: unknown) => {
       if (signal.aborted) return;
       if (err instanceof ApiError && err.status === 404) setState({ kind: "not-found" });
@@ -68,22 +69,13 @@ export function SessionPage({ joinToken }: { joinToken: string }) {
         <p role="alert">This host link isn't valid for this bill. Open the host link you saved.</p>
       )}
       {state.kind === "error" && <p role="alert">Can't reach the server. Check your connection and reload.</p>}
-      {state.kind === "ready" && <DraftView snapshot={state.snapshot} />}
+      {state.kind === "ready" &&
+        (state.snapshot.status === "draft" ? (
+          <DraftReview snapshot={state.snapshot} sessionId={state.sessionId} hostToken={state.hostToken} />
+        ) : (
+          // Confirm (#6) and the open/locked views come later.
+          <p>This bill is {state.snapshot.status}.</p>
+        ))}
     </main>
-  );
-}
-
-function DraftView({ snapshot }: { snapshot: Snapshot }) {
-  const host = snapshot.participants.find((p) => p.isHost);
-  return (
-    <>
-      <h1>Your bill</h1>
-      <p className="meta">
-        Hosted by {host?.displayName} · <span className="badge">Draft</span>
-      </p>
-      <section className="card empty">
-        <p>No items yet.</p>
-      </section>
-    </>
   );
 }

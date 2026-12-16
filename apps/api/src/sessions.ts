@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import type { FastifyInstance } from "fastify";
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
+import type { DraftLine, Tip } from "@dibs/split-math";
 import { bearerToken, hashToken, newToken } from "./tokens.js";
 
 export interface CreateSessionResponse {
@@ -21,12 +22,27 @@ export interface SnapshotParticipant {
   paid: boolean;
 }
 
+export interface SnapshotLine extends DraftLine {
+  id: string;
+}
+
+/** The receipt: the draft while `draft` (spec §6.3). Blank amounts are null. */
+export interface SnapshotReceipt {
+  lines: SnapshotLine[];
+  taxCents: number | null;
+  serviceCents: number | null;
+  printedSubtotalCents: number | null;
+  printedTotalCents: number | null;
+  tip: Tip;
+}
+
 /** The whole session as every viewer sees it. Viewer-independent, so it can be broadcast as is (D14). */
 export interface Snapshot {
   sessionId: string;
   status: SessionStatus;
   version: number;
   participants: SnapshotParticipant[];
+  receipt: SnapshotReceipt;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -39,32 +55,71 @@ export function parseDisplayName(raw: unknown): string | null {
   return length >= 1 && length <= 30 ? name : null;
 }
 
-type Viewer = { role: "host" };
+export type Viewer = { role: "host" } | { role: "guest"; participantId: string };
 
 /**
  * Resolves the bearer token to who is calling, or null. An unknown session and a wrong
  * token are indistinguishable to the caller.
  */
-async function authenticate(pool: Pool, sessionId: string, authorization: string | undefined): Promise<Viewer | null> {
+export async function authenticate(
+  pool: Pool,
+  sessionId: string,
+  authorization: string | undefined,
+): Promise<Viewer | null> {
   const token = bearerToken(authorization);
   if (token === null || !UUID.test(sessionId)) return null;
+  const hash = hashToken(token);
 
-  const { rows } = await pool.query<{ host_token_hash: Buffer }>(
-    "SELECT host_token_hash FROM sessions WHERE id = $1",
-    [sessionId],
+  // The guest lookup is by hash equality in the index; the host comparison is constant-time.
+  const { rows } = await pool.query<{ host_token_hash: Buffer; participant_id: string | null }>(
+    `SELECT s.host_token_hash,
+            (SELECT p.id FROM participants p WHERE p.session_id = s.id AND p.token_hash = $2) AS participant_id
+       FROM sessions s WHERE s.id = $1`,
+    [sessionId, hash],
   );
-  const stored = rows[0]?.host_token_hash;
-  if (stored && timingSafeEqual(stored, hashToken(token))) return { role: "host" };
+  const row = rows[0];
+  if (!row) return null;
+  if (timingSafeEqual(row.host_token_hash, hash)) return { role: "host" };
+  if (row.participant_id !== null) return { role: "guest", participantId: row.participant_id };
   return null;
 }
 
-async function loadSnapshot(pool: Pool, sessionId: string): Promise<Snapshot> {
-  const session = await pool.query<{ status: SessionStatus; version: string }>(
-    "SELECT status, version FROM sessions WHERE id = $1",
+interface SessionRow {
+  status: SessionStatus;
+  version: string;
+  tax_cents: string | null;
+  service_cents: string | null;
+  printed_subtotal_cents: string | null;
+  printed_total_cents: string | null;
+  tip_mode: "percent" | "fixed";
+  tip_bps: number | null;
+  tip_fixed_cents: string | null;
+}
+
+// pg returns bigint as a string. Every money column is bounded far below 2^53 (§4.3).
+const cents = (value: string | null) => (value === null ? null : Number(value));
+
+function tipOf(row: SessionRow): Tip {
+  return row.tip_mode === "fixed"
+    ? { mode: "fixed", cents: Number(row.tip_fixed_cents) }
+    : { mode: "percent", bps: Number(row.tip_bps) };
+}
+
+export async function loadSnapshot(pool: Pool | PoolClient, sessionId: string): Promise<Snapshot> {
+  const session = await pool.query<SessionRow>(
+    `SELECT status, version, tax_cents, service_cents, printed_subtotal_cents, printed_total_cents,
+            tip_mode, tip_bps, tip_fixed_cents
+       FROM sessions WHERE id = $1`,
     [sessionId],
   );
   const row = session.rows[0];
   if (!row) throw new Error(`session ${sessionId} vanished`);
+
+  const lines = await pool.query<Omit<SnapshotLine, "lineTotalCents"> & { lineTotalCents: string | null }>(
+    `SELECT id, name, quantity, line_total_cents AS "lineTotalCents", unreadable
+       FROM line_items WHERE session_id = $1 ORDER BY position`,
+    [sessionId],
+  );
 
   const participants = await pool.query<SnapshotParticipant>(
     `SELECT id, display_name AS "displayName", name_suffix AS "nameSuffix", is_host AS "isHost",
@@ -78,6 +133,14 @@ async function loadSnapshot(pool: Pool, sessionId: string): Promise<Snapshot> {
     status: row.status,
     version: Number(row.version),
     participants: participants.rows,
+    receipt: {
+      lines: lines.rows.map((line) => ({ ...line, lineTotalCents: cents(line.lineTotalCents) })),
+      taxCents: cents(row.tax_cents),
+      serviceCents: cents(row.service_cents),
+      printedSubtotalCents: cents(row.printed_subtotal_cents),
+      printedTotalCents: cents(row.printed_total_cents),
+      tip: tipOf(row),
+    },
   };
 }
 

@@ -13,6 +13,14 @@ const snapshot = {
   participants: [
     { id: "p1", displayName: "Rahul", nameSuffix: null, isHost: true, phoneless: false, joinSeq: 0, paid: false },
   ],
+  receipt: {
+    lines: [],
+    taxCents: null,
+    serviceCents: null,
+    printedSubtotalCents: null,
+    printedTotalCents: null,
+    tip: { mode: "percent", bps: 0 },
+  },
 };
 
 interface Call {

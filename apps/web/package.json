@@ -10,6 +10,7 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@dibs/split-math": "workspace:*",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

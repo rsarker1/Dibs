@@ -6,6 +6,6 @@ export default defineProject({
   test: {
     name: "web",
     environment: "jsdom",
-    include: ["test/**/*.test.tsx"],
+    include: ["test/**/*.test.{ts,tsx}"],
   },
 });

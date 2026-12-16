@@ -1,5 +1,6 @@
 import Fastify, { type FastifyInstance } from "fastify";
 import type { Pool } from "pg";
+import { sessionRoutes } from "./sessions.js";
 
 export interface AppDeps {
   pool: Pool;
@@ -29,6 +30,8 @@ export function buildApp({ pool, logger = false }: AppDeps): FastifyInstance {
       database: { serverVersion: row.server_version, latestMigration: row.latest_migration },
     };
   });
+
+  sessionRoutes(app, pool);
 
   return app;
 }

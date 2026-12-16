@@ -208,7 +208,7 @@ Input: units (`id`, `amountCents`), claims, participants (`id`, `joinSeq`), tax,
 
 ### 6.3 Host review (draft)
 
-- Edit, add, delete or reorder lines; merge two lines (names joined, totals summed, quantities summed).
+- Edit, add, delete or reorder lines; merge two lines (totals summed). Merging the same item twice ("Beer" + "Beer") keeps one name and sums the quantities; different names are a modifier the receipt printed on its own line ("Burger" + "+ Bacon"), so the names are joined and the first line's quantity is kept. Summing there would make D4 split one burger into two half-price units.
 - Edit tax, service charge, printed subtotal and printed total. Set the tip as a percentage (preset buttons 15/18/20/22% + custom) or a fixed amount.
 - **Checks**, shown live and highlighted per line:
   - Σ line totals == printed subtotal

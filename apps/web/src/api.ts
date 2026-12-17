@@ -1,4 +1,4 @@
-import type { Draft, DraftLine, LimitViolation, Tip } from "@dibs/split-math";
+import type { ConfirmBlocker, Draft, DraftLine, LimitViolation, Tip } from "@dibs/split-math";
 
 // Mirrors apps/api/src/sessions.ts. Tokens travel only in the request body or the
 // Authorization header, never in a URL (spec §6.1).
@@ -28,12 +28,21 @@ export interface Receipt {
   tip: Tip;
 }
 
+/** One claimable piece of a line, created on confirm (D4). */
+export interface SnapshotUnit {
+  id: string;
+  lineId: string;
+  unitIndex: number;
+  amountCents: number;
+}
+
 export interface Snapshot {
   sessionId: string;
   status: "draft" | "open" | "locked";
   version: number;
   participants: SnapshotParticipant[];
   receipt: Receipt;
+  units: SnapshotUnit[];
 }
 
 export class ApiError extends Error {
@@ -41,6 +50,7 @@ export class ApiError extends Error {
     readonly status: number,
     readonly code: string | undefined,
     readonly violations: LimitViolation[] = [],
+    readonly blockers: ConfirmBlocker[] = [],
   ) {
     super(`HTTP ${String(status)}${code ? ` (${code})` : ""}`);
   }
@@ -49,8 +59,12 @@ export class ApiError extends Error {
 async function request<T>(url: string, init: RequestInit): Promise<T> {
   const res = await fetch(url, init);
   if (!res.ok) {
-    const body = (await res.json().catch(() => ({}))) as { error?: string; violations?: LimitViolation[] };
-    throw new ApiError(res.status, body.error, body.violations);
+    const body = (await res.json().catch(() => ({}))) as {
+      error?: string;
+      violations?: LimitViolation[];
+      blockers?: ConfirmBlocker[];
+    };
+    throw new ApiError(res.status, body.error, body.violations, body.blockers);
   }
   return (await res.json()) as T;
 }
@@ -84,5 +98,17 @@ export function saveDraft(sessionId: string, hostToken: string, draft: Draft): P
     method: "PUT",
     headers: { "content-type": "application/json", authorization: `Bearer ${hostToken}` },
     body: JSON.stringify(draft),
+  });
+}
+
+/**
+ * Opens the bill (draft → open). `version` is the saved draft the host is looking at: the server
+ * refuses with stale_draft if a later save replaced it.
+ */
+export function confirmSession(sessionId: string, hostToken: string, version: number): Promise<Snapshot> {
+  return request(`/api/sessions/${encodeURIComponent(sessionId)}/confirm`, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${hostToken}` },
+    body: JSON.stringify({ version }),
   });
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ApiError, fetchSnapshot, lookupSessionId, type Snapshot } from "./api";
 import { DraftReview } from "./DraftReview";
+import { ShareSession } from "./ShareSession";
 import { adoptHostTokenFromFragment, loadHostCredentials, saveHostCredentials } from "./credentials";
 
 type State =
@@ -9,7 +10,7 @@ type State =
   | { kind: "not-found" }
   | { kind: "rejected" }
   | { kind: "error" }
-  | { kind: "ready"; snapshot: Snapshot; sessionId: string; hostToken: string };
+  | { kind: "ready"; snapshot: Snapshot; sessionId: string; hostToken: string; justConfirmed: boolean };
 
 export function SessionPage({ joinToken }: { joinToken: string }) {
   const [state, setState] = useState<State>({ kind: "loading" });
@@ -44,7 +45,7 @@ export function SessionPage({ joinToken }: { joinToken: string }) {
         saveHostCredentials(joinToken, { ...credentials, sessionId });
       }
       const snapshot = await fetchSnapshot(sessionId, credentials.hostToken, signal);
-      setState({ kind: "ready", snapshot, sessionId, hostToken: credentials.hostToken });
+      setState({ kind: "ready", snapshot, sessionId, hostToken: credentials.hostToken, justConfirmed: false });
     })().catch((err: unknown) => {
       if (signal.aborted) return;
       if (err instanceof ApiError && err.status === 404) setState({ kind: "not-found" });
@@ -69,13 +70,21 @@ export function SessionPage({ joinToken }: { joinToken: string }) {
         <p role="alert">This host link isn't valid for this bill. Open the host link you saved.</p>
       )}
       {state.kind === "error" && <p role="alert">Can't reach the server. Check your connection and reload.</p>}
-      {state.kind === "ready" &&
-        (state.snapshot.status === "draft" ? (
-          <DraftReview snapshot={state.snapshot} sessionId={state.sessionId} hostToken={state.hostToken} />
-        ) : (
-          // Confirm (#6) and the open/locked views come later.
-          <p>This bill is {state.snapshot.status}.</p>
-        ))}
+      {state.kind === "ready" && state.snapshot.status === "draft" && (
+        <DraftReview
+          snapshot={state.snapshot}
+          sessionId={state.sessionId}
+          hostToken={state.hostToken}
+          onConfirmed={(snapshot) => {
+            setState({ ...state, snapshot, justConfirmed: true });
+          }}
+        />
+      )}
+      {state.kind === "ready" && state.snapshot.status === "open" && (
+        // Until the open view (#8) exists, an open bill shows the invite.
+        <ShareSession joinToken={joinToken} hostToken={state.hostToken} askToSaveHostLink={state.justConfirmed} />
+      )}
+      {state.kind === "ready" && state.snapshot.status === "locked" && <p>This bill is locked.</p>}
     </main>
   );
 }

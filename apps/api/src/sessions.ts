@@ -36,6 +36,14 @@ export interface SnapshotReceipt {
   tip: Tip;
 }
 
+/** One claimable piece of a line (D4). None until the host confirms. */
+export interface SnapshotUnit {
+  id: string;
+  lineId: string;
+  unitIndex: number;
+  amountCents: number;
+}
+
 /** The whole session as every viewer sees it. Viewer-independent, so it can be broadcast as is (D14). */
 export interface Snapshot {
   sessionId: string;
@@ -43,6 +51,8 @@ export interface Snapshot {
   version: number;
   participants: SnapshotParticipant[];
   receipt: SnapshotReceipt;
+  /** In receipt order: by line position, then unit index. */
+  units: SnapshotUnit[];
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -128,6 +138,13 @@ export async function loadSnapshot(pool: Pool | PoolClient, sessionId: string): 
     [sessionId],
   );
 
+  const units = await pool.query<Omit<SnapshotUnit, "amountCents"> & { amountCents: string }>(
+    `SELECT u.id, u.line_item_id AS "lineId", u.unit_index AS "unitIndex", u.amount_cents AS "amountCents"
+       FROM units u JOIN line_items l ON l.id = u.line_item_id
+      WHERE u.session_id = $1 ORDER BY l.position, u.unit_index`,
+    [sessionId],
+  );
+
   return {
     sessionId,
     status: row.status,
@@ -141,6 +158,7 @@ export async function loadSnapshot(pool: Pool | PoolClient, sessionId: string): 
       printedTotalCents: cents(row.printed_total_cents),
       tip: tipOf(row),
     },
+    units: units.rows.map((unit) => ({ ...unit, amountCents: Number(unit.amountCents) })),
   };
 }
 

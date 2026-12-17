@@ -415,3 +415,57 @@ input[aria-invalid="true"] {
   border-top: 1px solid var(--line);
   padding-top: 0.5rem;
 }
+
+/* ---- Confirm and share (spec §6.3, D24) ---- */
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.blockers {
+  margin: 0.5rem 0 0;
+  padding-left: 1.25rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.copy-field {
+  margin: 1rem 0;
+}
+
+.copy-field .field-label {
+  display: block;
+  margin-bottom: 0.25rem;
+  font-weight: 600;
+}
+
+.copy-row {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.copy-row input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  padding: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.copy-row .button {
+  width: auto;
+  padding: 0 1.25rem;
+}
+
+.qr {
+  display: block;
+  width: min(100%, 280px);
+  margin: 1rem auto;
+  border-radius: var(--radius);
+}

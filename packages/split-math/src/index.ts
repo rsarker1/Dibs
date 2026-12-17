@@ -13,9 +13,11 @@ export {
 export { formatBps, parsePercentBps } from "./percent-text.js";
 export {
   checkDraft,
+  confirmBlockers,
   LIMITS,
   mergeLines,
   type CheckStatus,
+  type ConfirmBlocker,
   type Draft,
   type DraftChecks,
   type DraftLine,

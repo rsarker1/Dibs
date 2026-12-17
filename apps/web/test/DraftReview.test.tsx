@@ -29,6 +29,7 @@ function fakeServer(options: { putStatus?: number; putError?: string } = {}) {
       { id: "p1", displayName: "Rahul", nameSuffix: null, isHost: true, phoneless: false, joinSeq: 0, paid: false },
     ],
     receipt: emptyReceipt,
+    units: [],
   };
   vi.stubGlobal(
     "fetch",

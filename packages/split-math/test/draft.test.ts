@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkDraft, LIMITS, mergeLines, type Draft, type DraftLine } from "../src/index.js";
+import { checkDraft, confirmBlockers, LIMITS, mergeLines, type Draft, type DraftLine } from "../src/index.js";
 
 const line = (lineTotalCents: number | null, extra: Partial<DraftLine> = {}): DraftLine => ({
   name: "Item",
@@ -206,5 +206,76 @@ describe("mergeLines", () => {
   it("leaves the total blank if either total is blank, rather than guessing", () => {
     expect(mergeLines(line(100), line(null)).lineTotalCents).toBeNull();
     expect(mergeLines(line(null), line(100)).lineTotalCents).toBeNull();
+  });
+});
+
+describe("confirmBlockers (spec §6.3: when confirm is allowed)", () => {
+  const ready = () =>
+    draft({
+      lines: [line(1400), line(2000, { quantity: 3 })],
+      taxCents: 300,
+      printedSubtotalCents: 3400,
+      printedTotalCents: 3700,
+    });
+
+  it("is empty for a draft that meets every rule", () => {
+    expect(confirmBlockers(ready())).toEqual([]);
+  });
+
+  it("allows lines marked unreadable: they are flagged for checking, not a rule", () => {
+    const d = ready();
+    expect(confirmBlockers({ ...d, lines: d.lines.map((l) => ({ ...l, unreadable: true })) })).toEqual([]);
+  });
+
+  it("allows blank tax and service, which count as zero", () => {
+    expect(confirmBlockers({ ...ready(), taxCents: null, printedTotalCents: 3400 })).toEqual([]);
+  });
+
+  it("needs at least one line", () => {
+    expect(confirmBlockers(draft({ printedSubtotalCents: 0, printedTotalCents: 0 }))).toEqual([
+      { rule: "noLines" },
+      { rule: "zeroSubtotal" },
+    ]);
+  });
+
+  it("needs every line total entered, naming each blank line", () => {
+    const d = ready();
+    expect(confirmBlockers({ ...d, lines: [line(null), ...d.lines, line(null)] })).toEqual([
+      { rule: "missingAmount", line: 0 },
+      { rule: "missingAmount", line: 3 },
+      { rule: "subtotalCheck" },
+    ]);
+  });
+
+  it("needs a positive item subtotal, even when the checks pass", () => {
+    expect(
+      confirmBlockers(draft({ lines: [line(0)], printedSubtotalCents: 0, printedTotalCents: 0 })),
+    ).toEqual([{ rule: "zeroSubtotal" }]);
+  });
+
+  it("needs the subtotal check to pass", () => {
+    expect(confirmBlockers({ ...ready(), printedSubtotalCents: 3401, printedTotalCents: 3701 })).toEqual([
+      { rule: "subtotalCheck" },
+    ]);
+  });
+
+  it("needs the total check to pass", () => {
+    expect(confirmBlockers({ ...ready(), printedTotalCents: 3701 })).toEqual([{ rule: "totalCheck" }]);
+  });
+
+  it("treats a check that can't run yet as blocking", () => {
+    expect(confirmBlockers({ ...ready(), printedSubtotalCents: null, printedTotalCents: null })).toEqual([
+      { rule: "subtotalCheck" },
+      { rule: "totalCheck" },
+    ]);
+  });
+
+  it("needs every limit respected", () => {
+    const d = ready();
+    const lines = [...d.lines, line(0, { quantity: LIMITS.units })];
+    expect(confirmBlockers({ ...d, lines })).toEqual([
+      { rule: "limit", violation: { limit: "units" } },
+      { rule: "limit", violation: { limit: "quantity", line: 2 } },
+    ]);
   });
 });

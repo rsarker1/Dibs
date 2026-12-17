@@ -140,3 +140,31 @@ export function mergeLines(first: DraftLine, second: DraftLine): DraftLine {
     unreadable: first.unreadable || second.unreadable,
   };
 }
+
+/** One reason the host can't confirm yet (spec §6.3). `line` is an index into `draft.lines`. */
+export type ConfirmBlocker =
+  | { rule: "noLines" }
+  | { rule: "missingAmount"; line: number }
+  | { rule: "zeroSubtotal" }
+  | { rule: "subtotalCheck" }
+  | { rule: "totalCheck" }
+  | { rule: "limit"; violation: LimitViolation };
+
+/**
+ * Every rule the draft breaks; empty when it can be confirmed. Shared so the Confirm button and
+ * the server's re-validation can't disagree. Unreadable lines don't block: they're a prompt to
+ * check, and the host may have checked.
+ */
+export function confirmBlockers(draft: Draft): ConfirmBlocker[] {
+  const checks = checkDraft(draft);
+  const blockers: ConfirmBlocker[] = [];
+  if (draft.lines.length === 0) blockers.push({ rule: "noLines" });
+  draft.lines.forEach((l, line) => {
+    if (l.lineTotalCents === null) blockers.push({ rule: "missingAmount", line });
+  });
+  if (checks.itemSubtotalCents === 0) blockers.push({ rule: "zeroSubtotal" });
+  if (checks.subtotalCheck !== "pass") blockers.push({ rule: "subtotalCheck" });
+  if (checks.totalCheck !== "pass") blockers.push({ rule: "totalCheck" });
+  for (const violation of checks.violations) blockers.push({ rule: "limit", violation });
+  return blockers;
+}

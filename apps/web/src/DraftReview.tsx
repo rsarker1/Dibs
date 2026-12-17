@@ -1,6 +1,15 @@
 import { useCallback, useMemo, useReducer, useState } from "react";
-import { checkDraft, formatCents, LIMITS, type CheckStatus, type Draft, type LimitViolation } from "@dibs/split-math";
-import { saveDraft, type Snapshot } from "./api";
+import {
+  checkDraft,
+  confirmBlockers,
+  formatCents,
+  LIMITS,
+  type CheckStatus,
+  type ConfirmBlocker,
+  type Draft,
+  type LimitViolation,
+} from "@dibs/split-math";
+import { ApiError, confirmSession, saveDraft, type Snapshot } from "./api";
 import { useAutosave, type SaveStatus } from "./autosave";
 import { editorReducer, fromReceipt, previewDraft, type AmountField, type FieldId, type LineText } from "./draft-editor";
 
@@ -10,18 +19,21 @@ interface Props {
   snapshot: Snapshot;
   sessionId: string;
   hostToken: string;
+  onConfirmed: (snapshot: Snapshot) => void;
 }
 
 /** The host's receipt review (spec §6.3): manual entry, live checks, autosave. */
-export function DraftReview({ snapshot, sessionId, hostToken }: Props) {
+export function DraftReview({ snapshot, sessionId, hostToken, onConfirmed }: Props) {
   const [state, dispatch] = useReducer(editorReducer, snapshot.receipt, fromReceipt);
   const { draft, invalid } = useMemo(() => previewDraft(state), [state]);
   const checks = useMemo(() => checkDraft(draft), [draft]);
   const errors = useMemo(() => fieldErrors(invalid, checks.violations, state.lines), [invalid, checks, state.lines]);
 
   const saveable = invalid.length === 0 && checks.violations.length === 0 ? draft : null;
+  // The version of the draft on the server, which confirm names (stale_draft guards the rest).
+  const [savedVersion, setSavedVersion] = useState(snapshot.version);
   const save = useCallback(async (value: Draft) => {
-    await saveDraft(sessionId, hostToken, value);
+    setSavedVersion((await saveDraft(sessionId, hostToken, value)).version);
   }, [sessionId, hostToken]);
   const saveStatus = useAutosave(saveable, save);
 
@@ -117,6 +129,15 @@ export function DraftReview({ snapshot, sessionId, hostToken }: Props) {
         </dl>
         <FieldError id="grandTotal" errors={errors} />
       </section>
+
+      <ConfirmSection
+        blockers={confirmBlockers(draft)}
+        invalid={invalid.length > 0}
+        saveStatus={saveStatus}
+        confirm={async () => {
+          onConfirmed(await confirmSession(sessionId, hostToken, savedVersion));
+        }}
+      />
     </>
   );
 }
@@ -332,6 +353,93 @@ function Check({ title, status, detail, failLabel = "Fail" }: { title: string; s
       </span>
     </li>
   );
+}
+
+function ConfirmSection({
+  blockers,
+  invalid,
+  saveStatus,
+  confirm,
+}: {
+  blockers: ConfirmBlocker[];
+  invalid: boolean;
+  saveStatus: SaveStatus;
+  confirm: () => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const reasons = [
+    ...(invalid ? ["Fix the highlighted fields."] : []),
+    ...new Set(blockers.map(blockerText)),
+    // Confirm must name the version on screen, so it waits for the save. A refused save says so above.
+    ...(!invalid && (saveStatus.kind === "saving" || saveStatus.kind === "retrying") ? ["Saving your changes…"] : []),
+  ];
+  const ready = reasons.length === 0 && saveStatus.kind !== "refused" && !busy;
+
+  return (
+    <section className="section">
+      <p className="hint">Once the bill is open, everyone can join and claim. You can still fix typos and set the tip.</p>
+      <button
+        type="button"
+        className="button primary"
+        disabled={!ready}
+        onClick={() => {
+          setBusy(true);
+          setError(null);
+          confirm().catch((err: unknown) => {
+            setError(confirmErrorText(err));
+            setBusy(false);
+          });
+        }}
+      >
+        Confirm and open the bill
+      </button>
+      {reasons.length > 0 && (
+        <ul className="blockers">
+          {reasons.map((reason) => (
+            <li key={reason}>{reason}</li>
+          ))}
+        </ul>
+      )}
+      {error !== null && (
+        <p role="alert" className="field-error">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
+function blockerText(blocker: ConfirmBlocker): string {
+  switch (blocker.rule) {
+    case "noLines":
+      return "Add at least one item.";
+    case "missingAmount":
+      return `Item ${String(blocker.line + 1)} needs a total.`;
+    case "zeroSubtotal":
+      return `The items must add up to more than ${formatCents(0)}.`;
+    case "subtotalCheck":
+      return "The items must add up to the printed subtotal.";
+    case "totalCheck":
+      return "Subtotal, tax and service must add up to the printed total.";
+    case "limit":
+      return "Fix the fields over a limit.";
+  }
+}
+
+function confirmErrorText(err: unknown): string {
+  if (!(err instanceof ApiError)) return "Couldn't reach the server. Check your connection and try again.";
+  switch (err.code) {
+    case "confirm_blocked":
+      return [...new Set(err.blockers.map(blockerText))].join(" ");
+    case "stale_draft":
+      return "Your latest changes were still saving. Try again.";
+    case "wrong_status":
+      return "This bill is no longer a draft. Reload to see it.";
+    default:
+      return "Couldn't open the bill. Try again.";
+  }
 }
 
 function FieldError({ id, errors }: { id: FieldId; errors: Map<FieldId, string> }) {

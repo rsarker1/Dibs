@@ -58,7 +58,7 @@ Each entry gives the choice and a one-line reason. These are the interview talki
 | D21 | Retention | Unopened drafts: deleted after 24 h. Open and locked sessions: deleted 30 days after last activity. Receipt images: deleted 24 h after upload (S3 lifecycle rule). | Settling up often happens the next day. The parsed items, not the photo, are the record. |
 | D22 | Rounding | **Round once, at the end**, over the whole bill, with largest-remainder. Ties go to the earliest joiner; the host is always first. | Everyone is within 1¢ of their exact share. Stray cents land on the host, who is the one being paid back. |
 | D23 | Duplicate names | Allowed, displayed as "Alex (2)". Identity is a per-participant token, never the name. | Names are labels; the token is what identifies a person. |
-| D24 | Host token recovery | After confirming, the host sees a "Save your host link" screen with a copy button. No other recovery. | No accounts in the MVP. |
+| D24 | Host token recovery | After confirming, the host sees a "Save your host link" screen with a copy button, once: reloading an open bill skips it. No other recovery. | No accounts in the MVP. |
 | D25 | Breakdown display | Per person: claimed items shown as fractions of their **exact** price (e.g. "⅓ of Nachos $14.00"), plus **one total**. No rounded per-component amounts. | Any amount shown must reconcile. Rounded component amounts can't reconcile with a total that is rounded once. |
 | D26 | Editing while open | While `open`, the host may edit a line's name or total and the tax, service charge and tip. Quantity changes and deleting lines are only allowed if that line has no claims; adding lines is always allowed. | Typos get noticed mid-meal, and tip is often decided at the end. Claims are never silently destroyed. |
 
@@ -214,7 +214,7 @@ Input: units (`id`, `amountCents`), claims, participants (`id`, `joinSeq`), tax,
   - Σ line totals == printed subtotal
   - printed subtotal + tax + service == printed total
   - lines marked `unreadable`
-- **Confirm** is enabled only when: ≥ 1 line, every amount valid, S > 0, both reconciliation checks pass, and every limit (§4.3) is respected. On confirm: lines are expanded into units, `status = open`, and the "Save your host link" screen is shown, followed by the join QR code and link.
+- **Confirm** is enabled only when: ≥ 1 line, every amount valid, S > 0, both reconciliation checks pass, and every limit (§4.3) is respected. Lines marked `unreadable` don't block: they prompt a check, and the host may have done it. The rules live in `split-math` (`confirmBlockers`), so the button and the server's re-validation are the same code. The button also waits until the latest edit is saved. On confirm: lines are expanded into units, `status = open`, and the "Save your host link" screen is shown, followed by the join QR code and link.
 
 ### 6.4 Guests join
 
@@ -263,7 +263,7 @@ Every request sends `Authorization: Bearer <token>`. The token is either a host 
 POST   /api/sessions                                   create (rate-limited)
 POST   /api/sessions/:id/receipt                       upload + parse (host, rate-limited)
 PUT    /api/sessions/:id/draft                         replace draft lines + amounts (host, draft)
-POST   /api/sessions/:id/confirm                       draft → open (host)
+POST   /api/sessions/:id/confirm   {version}           draft → open (host)
 POST   /api/sessions/:id/participants                  join (open)
 GET    /api/sessions/:id/snapshot                      current state (any token)
 GET    /api/join/:joinToken                            → {sessionId} (no token; for opening /s/{joinToken} links)
@@ -274,6 +274,8 @@ GET    /ws?session=:id&token=…                         push channel
 `POST /actions` body: `{ actionId: uuid, type, ...payload }`. Types:
 
 `claim {unitId, participantId?}` · `unclaim {unitId, participantId?}` · `splitRemaining` · `editLine {lineId, name?, lineTotalCents?, quantity?}` · `addLine` · `deleteLine` · `setAmounts {tax?, service?, tip?}` · `addPhoneless {name}` · `removeParticipant {participantId}` · `rename {name}` · `lock` · `unlock` · `setPaid {participantId, paid}`
+
+`confirm` names the draft `version` the host is looking at. A newer saved draft (an autosave that landed after the host's screen) gets `409 stale_draft {version}`, so the host never opens a bill they haven't seen. A draft that breaks a rule gets `409 confirm_blocked {blockers}`, listing every failing rule (`noLines`, `missingAmount {line}`, `zeroSubtotal`, `subtotalCheck`, `totalCheck`, `limit {violation}`). The response is the new snapshot, which carries the units.
 
 `participantId` defaults to the caller; only the host may name someone else. The response is `{version, snapshot}` or a typed error (`not_host`, `wrong_status`, `unclaimed_units`, `has_claims`, `limit_exceeded`, …).
 

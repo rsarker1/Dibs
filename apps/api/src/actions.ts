@@ -11,15 +11,18 @@ import {
   type Viewer,
 } from "./sessions.js";
 
-// POST /api/sessions/:id/actions (spec §7.2, §7.3): every open/locked mutation. Only `rename` so
-// far; claim and unclaim (#8) add their types to `parseAction` and `applyAction`.
+// POST /api/sessions/:id/actions (spec §7.2, §7.3): every open/locked mutation. Each new type adds
+// a case to `parseAction` and `applyAction`.
 
 export interface ActionResponse {
   version: number;
   snapshot: Snapshot;
 }
 
-type Action = { type: "rename"; name: string };
+type Action =
+  | { type: "rename"; name: string }
+  // participantId null: the caller's own row.
+  | { type: "claim" | "unclaim"; unitId: string; participantId: string | null };
 
 type Parsed = { ok: true; actionId: string; action: Action } | { ok: false; error: string };
 
@@ -31,6 +34,14 @@ function parseAction(body: unknown): Parsed {
     case "rename": {
       const name = parseDisplayName(payload.name);
       return name === null ? { ok: false, error: "invalid_name" } : { ok: true, actionId, action: { type, name } };
+    }
+    case "claim":
+    case "unclaim": {
+      const { unitId, participantId } = payload;
+      if (typeof unitId !== "string" || !isUuid(unitId)) return { ok: false, error: "invalid_request" };
+      if (participantId === undefined) return { ok: true, actionId, action: { type, unitId, participantId: null } };
+      if (typeof participantId !== "string" || !isUuid(participantId)) return { ok: false, error: "invalid_request" };
+      return { ok: true, actionId, action: { type, unitId, participantId } };
     }
     default:
       return { ok: false, error: "invalid_request" };
@@ -58,16 +69,29 @@ async function callerParticipantId(client: PoolClient, sessionId: string, viewer
   return id;
 }
 
-/**
- * Checks permission and status, then makes the change. Runs with the session row locked. One
- * type so far; #8 makes this a switch on `action.type`.
- */
+/** Checks permission and status, then makes the change. Runs with the session row locked. */
 async function applyAction(
   client: PoolClient,
   sessionId: string,
   status: SessionStatus,
   viewer: Viewer,
   action: Action,
+): Promise<void> {
+  switch (action.type) {
+    case "rename":
+      return rename(client, sessionId, status, viewer, action.name);
+    case "claim":
+    case "unclaim":
+      return setClaim(client, sessionId, status, viewer, action);
+  }
+}
+
+async function rename(
+  client: PoolClient,
+  sessionId: string,
+  status: SessionStatus,
+  viewer: Viewer,
+  name: string,
 ): Promise<void> {
   // Open only: a locked bill is read-only (§6.4), and a draft has nobody but the host.
   if (status !== "open") throw new Refusal(409, { error: "wrong_status" });
@@ -77,13 +101,53 @@ async function applyAction(
     [participantId],
   );
   // Same name as now: keep the suffix rather than jump past everyone else's.
-  if (rows[0]?.display_name === action.name) return;
-  const suffix = await nextNameSuffix(client, sessionId, action.name, participantId);
+  if (rows[0]?.display_name === name) return;
+  const suffix = await nextNameSuffix(client, sessionId, name, participantId);
   await client.query("UPDATE participants SET display_name = $2, name_suffix = $3 WHERE id = $1", [
     participantId,
-    action.name,
+    name,
     suffix,
   ]);
+}
+
+/**
+ * Claim is INSERT … ON CONFLICT DO NOTHING and unclaim is DELETE, so both are idempotent and
+ * commute (D10): repeating one, or racing someone else's, never loses a claim.
+ */
+async function setClaim(
+  client: PoolClient,
+  sessionId: string,
+  status: SessionStatus,
+  viewer: Viewer,
+  action: Extract<Action, { type: "claim" | "unclaim" }>,
+): Promise<void> {
+  // Before anything else, so a guest can't learn whether some other id exists (§6.7).
+  if (viewer.role === "guest" && action.participantId !== null && action.participantId !== viewer.participantId) {
+    throw new Refusal(403, { error: "not_host" });
+  }
+  if (status !== "open") throw new Refusal(409, { error: "wrong_status" });
+
+  const participantId = action.participantId ?? (await callerParticipantId(client, sessionId, viewer));
+  const known = await client.query<{ unit: boolean; participant: boolean }>(
+    `SELECT EXISTS (SELECT 1 FROM units WHERE id = $2 AND session_id = $1) AS unit,
+            EXISTS (SELECT 1 FROM participants WHERE id = $3 AND session_id = $1) AS participant`,
+    [sessionId, action.unitId, participantId],
+  );
+  if (!known.rows[0]?.unit) throw new Refusal(404, { error: "unknown_unit" });
+  if (!known.rows[0].participant) throw new Refusal(404, { error: "unknown_participant" });
+
+  if (action.type === "claim") {
+    await client.query(
+      `INSERT INTO claims (session_id, unit_id, participant_id) VALUES ($1, $2, $3)
+       ON CONFLICT DO NOTHING`,
+      [sessionId, action.unitId, participantId],
+    );
+  } else {
+    await client.query("DELETE FROM claims WHERE unit_id = $1 AND participant_id = $2", [
+      action.unitId,
+      participantId,
+    ]);
+  }
 }
 
 export function actionRoutes(app: FastifyInstance, pool: Pool): void {
@@ -113,9 +177,11 @@ export function actionRoutes(app: FastifyInstance, pool: Pool): void {
         return rows[0]?.response;
       }
 
-      // Serializes every write to this session, so status checks can't race (§7.3).
+      // Serializes every write to this session, so status checks can't race (§7.3). NO KEY UPDATE,
+      // not FOR UPDATE: the applied_actions insert above already holds a KEY SHARE lock on this row
+      // (its foreign key), which FOR UPDATE conflicts with, so two concurrent actions would deadlock.
       const { rows } = await client.query<{ status: SessionStatus }>(
-        "SELECT status FROM sessions WHERE id = $1 FOR UPDATE",
+        "SELECT status FROM sessions WHERE id = $1 FOR NO KEY UPDATE",
         [sessionId],
       );
       const status = rows[0]?.status;

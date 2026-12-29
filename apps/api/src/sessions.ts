@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import type { Pool, PoolClient } from "pg";
-import type { DraftLine, Tip } from "@dibs/split-math";
+import { computeSplit, type DraftLine, type SplitResult, type Tip } from "@dibs/split-math";
 import { bearerToken, hashToken, newToken } from "./tokens.js";
 
 export interface CreateSessionResponse {
@@ -44,6 +44,12 @@ export interface SnapshotUnit {
   amountCents: number;
 }
 
+/** "This participant had a share of this unit" (D10). */
+export interface SnapshotClaim {
+  unitId: string;
+  participantId: string;
+}
+
 /** The whole session as every viewer sees it. Viewer-independent, so it can be broadcast as is (D14). */
 export interface Snapshot {
   sessionId: string;
@@ -53,6 +59,13 @@ export interface Snapshot {
   receipt: SnapshotReceipt;
   /** In receipt order: by line position, then unit index. */
   units: SnapshotUnit[];
+  /** In unit order, then join order. */
+  claims: SnapshotClaim[];
+  /**
+   * The server's split (D12): every total, Unclaimed included, summing to the grand total. Null
+   * while draft, which has no units yet.
+   */
+  split: SplitResult | null;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -148,6 +161,32 @@ export async function loadSnapshot(pool: Pool | PoolClient, sessionId: string): 
     [sessionId],
   );
 
+  const claims = await pool.query<SnapshotClaim>(
+    `SELECT c.unit_id AS "unitId", c.participant_id AS "participantId"
+       FROM claims c
+       JOIN units u ON u.id = c.unit_id
+       JOIN line_items l ON l.id = u.line_item_id
+       JOIN participants p ON p.id = c.participant_id
+      WHERE c.session_id = $1
+      ORDER BY l.position, u.unit_index, p.join_seq`,
+    [sessionId],
+  );
+
+  const snapshotUnits = units.rows.map((unit) => ({ ...unit, amountCents: Number(unit.amountCents) }));
+  const tip = tipOf(row);
+  const split =
+    row.status === "draft"
+      ? null
+      : computeSplit({
+          units: snapshotUnits,
+          claims: claims.rows,
+          participants: participants.rows,
+          // Blank tax and service count as zero, as on the review screen.
+          taxCents: cents(row.tax_cents) ?? 0,
+          serviceCents: cents(row.service_cents) ?? 0,
+          tip,
+        });
+
   return {
     sessionId,
     status: row.status,
@@ -159,9 +198,11 @@ export async function loadSnapshot(pool: Pool | PoolClient, sessionId: string): 
       serviceCents: cents(row.service_cents),
       printedSubtotalCents: cents(row.printed_subtotal_cents),
       printedTotalCents: cents(row.printed_total_cents),
-      tip: tipOf(row),
+      tip,
     },
-    units: units.rows.map((unit) => ({ ...unit, amountCents: Number(unit.amountCents) })),
+    units: snapshotUnits,
+    claims: claims.rows,
+    split,
   };
 }
 

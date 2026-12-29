@@ -1,5 +1,6 @@
-import { useEffect, useState, type SyntheticEvent } from "react";
+import { useEffect, useState, type Dispatch, type SetStateAction, type SyntheticEvent } from "react";
 import { ApiError, fetchSnapshot, joinSession, lookupSession, type Snapshot } from "./api";
+import { ClaimBoard } from "./ClaimBoard";
 import { DraftReview } from "./DraftReview";
 import { Participants } from "./Participants";
 import { ShareSession } from "./ShareSession";
@@ -131,22 +132,25 @@ function Ready({
 }: {
   state: Extract<State, { kind: "ready" }>;
   joinToken: string;
-  setState: (state: State) => void;
+  setState: Dispatch<SetStateAction<State>>;
   onCheckAgain: () => void;
 }) {
   const { snapshot, sessionId, viewer } = state;
   const selfId =
     viewer.role === "guest" ? viewer.participantId : (snapshot.participants.find((p) => p.isHost)?.id ?? "");
+  // Responses to overlapping taps can arrive out of order: keep whichever snapshot is newest.
+  const onSnapshot = (next: Snapshot) => {
+    setState((current) =>
+      current.kind === "ready" && next.version > current.snapshot.version ? { ...current, snapshot: next } : current,
+    );
+  };
   const participants = (
-    <Participants
-      snapshot={snapshot}
-      sessionId={sessionId}
-      token={viewer.token}
-      selfId={selfId}
-      onSnapshot={(next) => {
-        setState({ ...state, snapshot: next });
-      }}
-    />
+    <Participants snapshot={snapshot} sessionId={sessionId} token={viewer.token} selfId={selfId} onSnapshot={onSnapshot} />
+  );
+  const claimBoard = (
+    <ClaimBoard snapshot={snapshot} sessionId={sessionId} token={viewer.token} selfId={selfId} onSnapshot={onSnapshot}>
+      {participants}
+    </ClaimBoard>
   );
 
   if (snapshot.status === "locked") return <p>This bill is locked.</p>;
@@ -158,9 +162,7 @@ function Ready({
     return (
       <>
         <h1>You're in</h1>
-        {/* Until the open view (#8) exists, a guest sees who's here. */}
-        <p className="hint">Claiming items isn't ready yet.</p>
-        {participants}
+        {claimBoard}
       </>
     );
   }
@@ -177,10 +179,10 @@ function Ready({
       />
     );
   }
-  // Until the open view (#8) exists, an open bill shows the invite.
+  // The invite stays on top while people are still arriving; the host claims below it.
   return (
     <ShareSession joinToken={joinToken} hostToken={viewer.token} askToSaveHostLink={state.justConfirmed}>
-      {participants}
+      {claimBoard}
     </ShareSession>
   );
 }

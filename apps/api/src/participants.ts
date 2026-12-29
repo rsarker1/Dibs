@@ -47,7 +47,7 @@ export function participantRoutes(app: FastifyInstance, pool: Pool): void {
         await client.query("BEGIN");
         // Serializes joins: the participant count, join_seq and name suffix are read-then-write.
         const { rows } = await client.query<{ status: SessionStatus }>(
-          "SELECT status FROM sessions WHERE id = $1 AND join_token = $2 FOR UPDATE",
+          "SELECT status FROM sessions WHERE id = $1 AND join_token = $2 FOR NO KEY UPDATE",
           [sessionId, joinToken],
         );
         const session = rows[0];

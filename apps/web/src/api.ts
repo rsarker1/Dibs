@@ -1,4 +1,4 @@
-import type { ConfirmBlocker, Draft, DraftLine, LimitViolation, Tip } from "@dibs/split-math";
+import type { ConfirmBlocker, Draft, DraftLine, LimitViolation, SplitResult, Tip } from "@dibs/split-math";
 
 // Mirrors apps/api/src/sessions.ts. Tokens travel only in the request body or the
 // Authorization header, never in a URL (spec §6.1).
@@ -36,6 +36,12 @@ export interface SnapshotUnit {
   amountCents: number;
 }
 
+/** "This participant had a share of this unit" (D10). */
+export interface SnapshotClaim {
+  unitId: string;
+  participantId: string;
+}
+
 export type SessionStatus = "draft" | "open" | "locked";
 
 export interface Snapshot {
@@ -45,6 +51,9 @@ export interface Snapshot {
   participants: SnapshotParticipant[];
   receipt: Receipt;
   units: SnapshotUnit[];
+  claims: SnapshotClaim[];
+  /** The server's split; null while draft. */
+  split: SplitResult | null;
 }
 
 export class ApiError extends Error {
@@ -111,13 +120,27 @@ export interface ActionResponse {
   snapshot: Snapshot;
 }
 
-/** Renames the caller, host or guest (spec §7.2 `rename`). */
-export function renameSelf(sessionId: string, token: string, name: string): Promise<ActionResponse> {
+type Action =
+  | { type: "rename"; name: string }
+  | { type: "claim" | "unclaim"; unitId: string; participantId?: string };
+
+/** POST /actions (spec §7.2). `actionId` makes a retry of the same action apply once. */
+export function sendAction(
+  sessionId: string,
+  token: string,
+  actionId: string,
+  action: Action,
+): Promise<ActionResponse> {
   return request(`/api/sessions/${encodeURIComponent(sessionId)}/actions`, {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-    body: JSON.stringify({ actionId: crypto.randomUUID(), type: "rename", name }),
+    body: JSON.stringify({ actionId, ...action }),
   });
+}
+
+/** Renames the caller, host or guest (spec §7.2 `rename`). */
+export function renameSelf(sessionId: string, token: string, name: string): Promise<ActionResponse> {
+  return sendAction(sessionId, token, crypto.randomUUID(), { type: "rename", name });
 }
 
 export function fetchSnapshot(sessionId: string, token: string, signal?: AbortSignal): Promise<Snapshot> {

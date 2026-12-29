@@ -4,6 +4,7 @@ import { buildApp } from "../src/app.js";
 import type { JoinResponse } from "../src/participants.js";
 import type { CreateSessionResponse, SessionStatus, Snapshot } from "../src/sessions.js";
 import { testDatabaseUrl } from "./db.js";
+import { openSession } from "./fixtures.js";
 
 const pool = new pg.Pool({ connectionString: testDatabaseUrl });
 const app = buildApp({ pool });
@@ -15,11 +16,17 @@ afterAll(async () => {
 
 const TOKEN = /^[A-Za-z0-9_-]{22}$/;
 
-/** A session in the given status. Status is set directly: confirm has its own tests. */
+/**
+ * A session in the given status. Open is reached by a real confirm; locked is then set directly,
+ * since locking isn't built yet.
+ */
 async function session(status: SessionStatus = "open") {
-  const res = await app.inject({ method: "POST", url: "/api/sessions", payload: { displayName: "Rahul" } });
-  const created = res.json<CreateSessionResponse>();
-  await pool.query("UPDATE sessions SET status = $2 WHERE id = $1", [created.sessionId, status]);
+  if (status === "draft") {
+    const res = await app.inject({ method: "POST", url: "/api/sessions", payload: { displayName: "Rahul" } });
+    return res.json<CreateSessionResponse>();
+  }
+  const created = await openSession(app);
+  if (status === "locked") await pool.query("UPDATE sessions SET status = 'locked' WHERE id = $1", [created.sessionId]);
   return created;
 }
 

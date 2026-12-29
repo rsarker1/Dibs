@@ -57,6 +57,9 @@ export interface Snapshot {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** Postgres rejects a malformed uuid with an error; callers check first and answer 404 or 401. */
+export const isUuid = (value: string) => UUID.test(value);
+
 /** Spec §4.3: 1–30 characters after trimming. Counts code points, as Postgres char_length does. */
 export function parseDisplayName(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
@@ -77,7 +80,7 @@ export async function authenticate(
   authorization: string | undefined,
 ): Promise<Viewer | null> {
   const token = bearerToken(authorization);
-  if (token === null || !UUID.test(sessionId)) return null;
+  if (token === null || !isUuid(sessionId)) return null;
   const hash = hashToken(token);
 
   // The guest lookup is by hash equality in the index; the host comparison is constant-time.
@@ -204,11 +207,13 @@ export function sessionRoutes(app: FastifyInstance, pool: Pool): void {
   // Not in spec §7.2 originally: the web app is addressed by join token (/s/{joinToken}) but the
   // API by session id. Opening a host link on a new device, and guests joining (#7), need this.
   app.get<{ Params: { joinToken: string } }>("/api/join/:joinToken", async (req, reply) => {
-    const { rows } = await pool.query<{ id: string }>("SELECT id FROM sessions WHERE join_token = $1", [
-      req.params.joinToken,
-    ]);
-    const sessionId = rows[0]?.id;
-    if (sessionId === undefined) return reply.code(404).send({ error: "not_found" });
-    return { sessionId };
+    const { rows } = await pool.query<{ id: string; status: SessionStatus }>(
+      "SELECT id, status FROM sessions WHERE join_token = $1",
+      [req.params.joinToken],
+    );
+    const row = rows[0];
+    if (row === undefined) return reply.code(404).send({ error: "not_found" });
+    // The status lets the page say "still setting up" or "locked" before asking a guest's name.
+    return { sessionId: row.id, status: row.status };
   });
 }

@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { encode } from "uqr";
 
 interface Props {
@@ -6,10 +6,12 @@ interface Props {
   hostToken: string;
   /** Right after confirming: ask the host to save their link first (D24). */
   askToSaveHostLink: boolean;
+  /** Shown below the invite, not on the host link step. */
+  children?: ReactNode;
 }
 
 /** After confirm (spec §6.3): "Save your host link", then the join QR code and link. */
-export function ShareSession({ joinToken, hostToken, askToSaveHostLink }: Props) {
+export function ShareSession({ joinToken, hostToken, askToSaveHostLink, children }: Props) {
   const [step, setStep] = useState<"host-link" | "invite">(askToSaveHostLink ? "host-link" : "invite");
   const joinUrl = `${window.location.origin}/s/${joinToken}`;
 
@@ -42,6 +44,7 @@ export function ShareSession({ joinToken, hostToken, askToSaveHostLink }: Props)
       <p>Everyone scans this, or opens the link, to claim what they had.</p>
       <QrCode value={joinUrl} />
       <CopyField label="Join link" value={joinUrl} />
+      {children}
     </>
   );
 }

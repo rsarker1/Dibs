@@ -6,6 +6,7 @@ import { tipCents, type Tip } from "./tip-cents.js";
 export const LIMITS = {
   lines: 100,
   units: 200,
+  participants: 30, // host and phone-less people included
   quantityMin: 1,
   quantityMax: 50,
   lineTotalCents: 1_000_000, // $10,000.00

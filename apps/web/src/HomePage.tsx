@@ -1,13 +1,8 @@
 import { useState, type SyntheticEvent } from "react";
 import { createSession } from "./api";
-import { saveHostCredentials } from "./credentials";
+import { saveCredentials } from "./credentials";
+import { isValidName } from "./names";
 import { navigate } from "./router";
-
-/** Spec §4.3: 1–30 characters after trimming, counted as the server counts them. */
-function isValidName(name: string): boolean {
-  const length = Array.from(name.trim()).length;
-  return length >= 1 && length <= 30;
-}
 
 export function HomePage() {
   const [step, setStep] = useState<"start" | "name">("start");
@@ -22,7 +17,7 @@ export function HomePage() {
     setError(null);
     try {
       const { sessionId, joinToken, hostToken } = await createSession(name.trim());
-      saveHostCredentials(joinToken, { hostToken, sessionId });
+      saveCredentials(joinToken, { hostToken, sessionId });
       navigate(`/s/${joinToken}`);
     } catch {
       setError("Couldn't start the bill. Check your connection and try again.");

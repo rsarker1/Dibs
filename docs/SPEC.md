@@ -218,9 +218,9 @@ Input: units (`id`, `amountCents`), claims, participants (`id`, `joinSeq`), tax,
 
 ### 6.4 Guests join
 
-- Opening `/s/{joinToken}` on a phone shows a name prompt → `POST /api/sessions/:id/participants` → `{participantId, participantToken}`, stored in `localStorage`. Returning to the link on the same browser skips the prompt.
-- Joining is allowed only while `open`. A `draft` session shows "The host is still setting up". A `locked` session is read-only and shows the totals; nobody can join.
-- A duplicate name gets the next suffix, "Alex (2)" (D23). A guest can rename themselves.
+- Opening `/s/{joinToken}` on a phone shows a name prompt → `POST /api/sessions/:id/participants {joinToken, displayName}` → `{participantId, participantToken}`, stored in `localStorage`. Returning to the link on the same browser skips the prompt; if the saved token stops working, the prompt comes back. The join token in the body is what admits a guest: the session id alone does not.
+- Joining is allowed only while `open`, otherwise `409 wrong_status {status}`. A `draft` session shows "The host is still setting up" with a Check again button. A `locked` session is read-only and shows the totals to those who joined; nobody can join. At most 30 participants, the host included: the next join gets `409 limit_exceeded`.
+- A duplicate name gets the next suffix, "Alex (2)" (D23): one more than the highest suffix among people with that name, compared ignoring case. A guest or the host can rename themselves while the bill is open (`rename`); renaming to a free name drops the suffix, and renaming to your own current name keeps it.
 
 ### 6.5 Live claiming (open)
 
@@ -264,9 +264,9 @@ POST   /api/sessions                                   create (rate-limited)
 POST   /api/sessions/:id/receipt                       upload + parse (host, rate-limited)
 PUT    /api/sessions/:id/draft                         replace draft lines + amounts (host, draft)
 POST   /api/sessions/:id/confirm   {version}           draft → open (host)
-POST   /api/sessions/:id/participants                  join (open)
+POST   /api/sessions/:id/participants  {joinToken, displayName}   join (open)
 GET    /api/sessions/:id/snapshot                      current state (any token)
-GET    /api/join/:joinToken                            → {sessionId} (no token; for opening /s/{joinToken} links)
+GET    /api/join/:joinToken                            → {sessionId, status} (no token; for opening /s/{joinToken} links)
 POST   /api/sessions/:id/actions                       all open/locked mutations (below)
 GET    /ws?session=:id&token=…                         push channel
 ```

@@ -44,7 +44,7 @@ function fakeApi() {
     if (input === "/api/sessions" && init.method === "POST") {
       return Promise.resolve(Response.json({ sessionId: SESSION_ID, joinToken: JOIN, hostToken: HOST }, { status: 201 }));
     }
-    if (input === `/api/join/${JOIN}`) return Promise.resolve(Response.json({ sessionId: SESSION_ID }));
+    if (input === `/api/join/${JOIN}`) return Promise.resolve(Response.json({ sessionId: SESSION_ID, status: "draft" }));
     if (input === `/api/sessions/${SESSION_ID}/snapshot`) {
       return Promise.resolve(
         headers.get("authorization") === `Bearer ${HOST}`
@@ -158,7 +158,7 @@ describe("returning to a bill", () => {
     fakeApi();
     visit(`/s/${JOIN}`);
     render(<App />);
-    await screen.findByText(/Joining a bill isn't ready yet/);
+    await screen.findByText(/The host is still setting up/);
 
     window.location.hash = `host=${HOST}`;
     window.dispatchEvent(new HashChangeEvent("hashchange"));
@@ -185,7 +185,8 @@ describe("returning to a bill", () => {
     const calls = fakeApi();
     visit(`/s/${JOIN}`);
     render(<App />);
-    expect(await screen.findByText(/Joining a bill isn't ready yet/)).toBeTruthy();
-    expect(calls).toEqual([]);
+    expect(await screen.findByText(/The host is still setting up/)).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Items" })).toBeNull();
+    expect(calls).toEqual([{ url: `/api/join/${JOIN}`, method: "GET", authorization: null, body: undefined }]);
   });
 });

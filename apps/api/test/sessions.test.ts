@@ -141,13 +141,14 @@ describe("GET /api/sessions/:id/snapshot", () => {
 });
 
 describe("GET /api/join/:joinToken", () => {
-  it("resolves a join token to its session id", async () => {
+  it("resolves a join token to its session id and status", async () => {
     const { sessionId, joinToken } = await createSession();
 
     const res = await app.inject({ method: "GET", url: `/api/join/${joinToken}` });
 
+    // The status lets the join page explain a draft or locked bill before asking for a name.
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ sessionId });
+    expect(res.json()).toEqual({ sessionId, status: "draft" });
   });
 
   it("returns 404 for an unknown join token", async () => {

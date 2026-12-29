@@ -36,9 +36,11 @@ export interface SnapshotUnit {
   amountCents: number;
 }
 
+export type SessionStatus = "draft" | "open" | "locked";
+
 export interface Snapshot {
   sessionId: string;
-  status: "draft" | "open" | "locked";
+  status: SessionStatus;
   version: number;
   participants: SnapshotParticipant[];
   receipt: Receipt;
@@ -51,6 +53,8 @@ export class ApiError extends Error {
     readonly code: string | undefined,
     readonly violations: LimitViolation[] = [],
     readonly blockers: ConfirmBlocker[] = [],
+    /** With wrong_status from a join: the status that refused it. */
+    readonly sessionStatus?: SessionStatus,
   ) {
     super(`HTTP ${String(status)}${code ? ` (${code})` : ""}`);
   }
@@ -63,8 +67,9 @@ async function request<T>(url: string, init: RequestInit): Promise<T> {
       error?: string;
       violations?: LimitViolation[];
       blockers?: ConfirmBlocker[];
+      status?: SessionStatus;
     };
-    throw new ApiError(res.status, body.error, body.violations, body.blockers);
+    throw new ApiError(res.status, body.error, body.violations, body.blockers, body.status);
   }
   return (await res.json()) as T;
 }
@@ -77,12 +82,42 @@ export function createSession(displayName: string): Promise<CreatedSession> {
   });
 }
 
-export async function lookupSessionId(joinToken: string, signal?: AbortSignal): Promise<string> {
-  const { sessionId } = await request<{ sessionId: string }>(
-    `/api/join/${encodeURIComponent(joinToken)}`,
-    signal ? { signal } : {},
-  );
-  return sessionId;
+export interface JoinLookup {
+  sessionId: string;
+  status: SessionStatus;
+}
+
+/** Needs no token: the join token in the page URL is enough to find the bill. */
+export function lookupSession(joinToken: string, signal?: AbortSignal): Promise<JoinLookup> {
+  return request(`/api/join/${encodeURIComponent(joinToken)}`, signal ? { signal } : {});
+}
+
+export interface Joined {
+  participantId: string;
+  participantToken: string;
+}
+
+/** Joins an open bill as a guest (spec §6.4). The join token is the proof of invitation. */
+export function joinSession(sessionId: string, joinToken: string, displayName: string): Promise<Joined> {
+  return request(`/api/sessions/${encodeURIComponent(sessionId)}/participants`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ joinToken, displayName }),
+  });
+}
+
+export interface ActionResponse {
+  version: number;
+  snapshot: Snapshot;
+}
+
+/** Renames the caller, host or guest (spec §7.2 `rename`). */
+export function renameSelf(sessionId: string, token: string, name: string): Promise<ActionResponse> {
+  return request(`/api/sessions/${encodeURIComponent(sessionId)}/actions`, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+    body: JSON.stringify({ actionId: crypto.randomUUID(), type: "rename", name }),
+  });
 }
 
 export function fetchSnapshot(sessionId: string, token: string, signal?: AbortSignal): Promise<Snapshot> {

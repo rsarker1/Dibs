@@ -1,26 +1,48 @@
-import { useEffect, useState } from "react";
-import { ApiError, fetchSnapshot, lookupSessionId, type Snapshot } from "./api";
+import { useEffect, useState, type SyntheticEvent } from "react";
+import { ApiError, fetchSnapshot, joinSession, lookupSession, type Snapshot } from "./api";
 import { DraftReview } from "./DraftReview";
+import { Participants } from "./Participants";
 import { ShareSession } from "./ShareSession";
-import { adoptHostTokenFromFragment, loadHostCredentials, saveHostCredentials } from "./credentials";
+import {
+  adoptHostTokenFromFragment,
+  forgetCredentials,
+  isHost,
+  loadCredentials,
+  saveCredentials,
+} from "./credentials";
+import { isValidName } from "./names";
+
+type Viewer = { role: "host"; token: string } | { role: "guest"; token: string; participantId: string };
 
 type State =
   | { kind: "loading" }
-  | { kind: "no-token" }
+  // No credentials in this browser: what a guest sees, by the bill's status.
+  | { kind: "join"; sessionId: string }
+  | { kind: "waiting" }
+  | { kind: "closed" }
   | { kind: "not-found" }
   | { kind: "rejected" }
   | { kind: "error" }
-  | { kind: "ready"; snapshot: Snapshot; sessionId: string; hostToken: string; justConfirmed: boolean };
+  | { kind: "ready"; snapshot: Snapshot; sessionId: string; viewer: Viewer; justConfirmed: boolean };
+
+/** Without credentials, the page a visitor gets depends only on the bill's status (spec §6.4). */
+function visitorState(sessionId: string, status: Snapshot["status"]): State {
+  if (status === "open") return { kind: "join", sessionId };
+  return status === "draft" ? { kind: "waiting" } : { kind: "closed" };
+}
 
 export function SessionPage({ joinToken }: { joinToken: string }) {
   const [state, setState] = useState<State>({ kind: "loading" });
-  // Opening a host link in a tab already on this bill only changes the hash: no reload, so
-  // reload ourselves.
-  const [hostLinkOpened, setHostLinkOpened] = useState(0);
+  // Bumped to load again: a host link opened in this tab (a hash-only change, so no reload),
+  // "Check again", or a guest who just joined.
+  const [reloads, setReloads] = useState(0);
+  const reload = () => {
+    setReloads((n) => n + 1);
+  };
 
   useEffect(() => {
     const onHashChange = () => {
-      if (window.location.hash.includes("host=")) setHostLinkOpened((n) => n + 1);
+      if (window.location.hash.includes("host=")) setReloads((n) => n + 1);
     };
     window.addEventListener("hashchange", onHashChange);
     return () => {
@@ -30,22 +52,40 @@ export function SessionPage({ joinToken }: { joinToken: string }) {
 
   useEffect(() => {
     adoptHostTokenFromFragment(joinToken);
-    const credentials = loadHostCredentials(joinToken);
-    if (!credentials) {
-      setState({ kind: "no-token" });
-      return;
-    }
+    const credentials = loadCredentials(joinToken);
 
     const controller = new AbortController();
     const { signal } = controller;
     void (async () => {
-      let { sessionId } = credentials;
-      if (sessionId === undefined) {
-        sessionId = await lookupSessionId(joinToken, signal);
-        saveHostCredentials(joinToken, { ...credentials, sessionId });
+      if (credentials && isHost(credentials)) {
+        let { sessionId } = credentials;
+        if (sessionId === undefined) {
+          sessionId = (await lookupSession(joinToken, signal)).sessionId;
+          saveCredentials(joinToken, { ...credentials, sessionId });
+        }
+        const snapshot = await fetchSnapshot(sessionId, credentials.hostToken, signal);
+        const viewer: Viewer = { role: "host", token: credentials.hostToken };
+        setState({ kind: "ready", snapshot, sessionId, viewer, justConfirmed: false });
+        return;
       }
-      const snapshot = await fetchSnapshot(sessionId, credentials.hostToken, signal);
-      setState({ kind: "ready", snapshot, sessionId, hostToken: credentials.hostToken, justConfirmed: false });
+
+      if (credentials) {
+        const { sessionId, participantToken, participantId } = credentials;
+        try {
+          const snapshot = await fetchSnapshot(sessionId, participantToken, signal);
+          const viewer: Viewer = { role: "guest", token: participantToken, participantId };
+          setState({ kind: "ready", snapshot, sessionId, viewer, justConfirmed: false });
+          return;
+        } catch (err) {
+          // The token no longer admits this browser (the host removed them, or the bill was
+          // recreated): forget it and offer to join again.
+          if (!(err instanceof ApiError && err.status === 401)) throw err;
+          forgetCredentials(joinToken);
+        }
+      }
+
+      const { sessionId, status } = await lookupSession(joinToken, signal);
+      setState(visitorState(sessionId, status));
     })().catch((err: unknown) => {
       if (signal.aborted) return;
       if (err instanceof ApiError && err.status === 404) setState({ kind: "not-found" });
@@ -55,36 +95,164 @@ export function SessionPage({ joinToken }: { joinToken: string }) {
     return () => {
       controller.abort();
     };
-  }, [joinToken, hostLinkOpened]);
+  }, [joinToken, reloads]);
 
   return (
     <main className="page">
       <p className="brand small">Dibs</p>
       {state.kind === "loading" && <p>Loading the bill…</p>}
-      {state.kind === "no-token" && (
-        // Guests joining by link arrives with #7.
-        <p>Joining a bill isn't ready yet. Ask the host to add you.</p>
+      {state.kind === "join" && (
+        <JoinForm
+          sessionId={state.sessionId}
+          joinToken={joinToken}
+          onJoined={reload}
+          onRefused={(status) => {
+            setState(visitorState(state.sessionId, status));
+          }}
+        />
       )}
+      {state.kind === "waiting" && <Waiting onCheckAgain={reload} />}
+      {state.kind === "closed" && <p>This bill is locked, so nobody can join now.</p>}
       {state.kind === "not-found" && <p role="alert">This bill doesn't exist. It may have expired.</p>}
       {state.kind === "rejected" && (
         <p role="alert">This host link isn't valid for this bill. Open the host link you saved.</p>
       )}
       {state.kind === "error" && <p role="alert">Can't reach the server. Check your connection and reload.</p>}
-      {state.kind === "ready" && state.snapshot.status === "draft" && (
-        <DraftReview
-          snapshot={state.snapshot}
-          sessionId={state.sessionId}
-          hostToken={state.hostToken}
-          onConfirmed={(snapshot) => {
-            setState({ ...state, snapshot, justConfirmed: true });
-          }}
-        />
-      )}
-      {state.kind === "ready" && state.snapshot.status === "open" && (
-        // Until the open view (#8) exists, an open bill shows the invite.
-        <ShareSession joinToken={joinToken} hostToken={state.hostToken} askToSaveHostLink={state.justConfirmed} />
-      )}
-      {state.kind === "ready" && state.snapshot.status === "locked" && <p>This bill is locked.</p>}
+      {state.kind === "ready" && <Ready state={state} joinToken={joinToken} setState={setState} onCheckAgain={reload} />}
     </main>
+  );
+}
+
+function Ready({
+  state,
+  joinToken,
+  setState,
+  onCheckAgain,
+}: {
+  state: Extract<State, { kind: "ready" }>;
+  joinToken: string;
+  setState: (state: State) => void;
+  onCheckAgain: () => void;
+}) {
+  const { snapshot, sessionId, viewer } = state;
+  const selfId =
+    viewer.role === "guest" ? viewer.participantId : (snapshot.participants.find((p) => p.isHost)?.id ?? "");
+  const participants = (
+    <Participants
+      snapshot={snapshot}
+      sessionId={sessionId}
+      token={viewer.token}
+      selfId={selfId}
+      onSnapshot={(next) => {
+        setState({ ...state, snapshot: next });
+      }}
+    />
+  );
+
+  if (snapshot.status === "locked") return <p>This bill is locked.</p>;
+
+  if (viewer.role === "guest") {
+    // A guest can only have joined an open bill, and unlocking returns to open, so a draft here
+    // means something odd happened; treat it as not ready yet.
+    if (snapshot.status === "draft") return <Waiting onCheckAgain={onCheckAgain} />;
+    return (
+      <>
+        <h1>You're in</h1>
+        {/* Until the open view (#8) exists, a guest sees who's here. */}
+        <p className="hint">Claiming items isn't ready yet.</p>
+        {participants}
+      </>
+    );
+  }
+
+  if (snapshot.status === "draft") {
+    return (
+      <DraftReview
+        snapshot={snapshot}
+        sessionId={sessionId}
+        hostToken={viewer.token}
+        onConfirmed={(next) => {
+          setState({ ...state, snapshot: next, justConfirmed: true });
+        }}
+      />
+    );
+  }
+  // Until the open view (#8) exists, an open bill shows the invite.
+  return (
+    <ShareSession joinToken={joinToken} hostToken={viewer.token} askToSaveHostLink={state.justConfirmed}>
+      {participants}
+    </ShareSession>
+  );
+}
+
+function Waiting({ onCheckAgain }: { onCheckAgain: () => void }) {
+  return (
+    <>
+      <p>The host is still setting up. Check again when they say the bill is ready.</p>
+      <button type="button" className="button secondary" onClick={onCheckAgain}>
+        Check again
+      </button>
+    </>
+  );
+}
+
+interface JoinFormProps {
+  sessionId: string;
+  joinToken: string;
+  onJoined: () => void;
+  /** The bill stopped being open between loading the page and tapping Join. */
+  onRefused: (status: Snapshot["status"]) => void;
+}
+
+function JoinForm({ sessionId, joinToken, onJoined, onRefused }: JoinFormProps) {
+  const [name, setName] = useState("");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function onSubmit(event: SyntheticEvent) {
+    event.preventDefault();
+    if (!isValidName(name) || pending) return;
+    setPending(true);
+    setError(null);
+    try {
+      const { participantId, participantToken } = await joinSession(sessionId, joinToken, name.trim());
+      saveCredentials(joinToken, { participantToken, participantId, sessionId });
+      onJoined();
+    } catch (err) {
+      setPending(false);
+      if (err instanceof ApiError && err.code === "wrong_status") {
+        onRefused(err.sessionStatus ?? "locked");
+      } else if (err instanceof ApiError && err.code === "limit_exceeded") {
+        setError("This bill is full: it already has 30 people.");
+      } else {
+        setError("Couldn't join. Check your connection and try again.");
+      }
+    }
+  }
+
+  return (
+    <>
+      <h1>Join the bill</h1>
+      <p className="lede">Enter your name, then tap what you had.</p>
+      <form className="stack" onSubmit={(e) => void onSubmit(e)}>
+        <label className="field">
+          <span>Your name</span>
+          <input
+            name="displayName"
+            autoComplete="given-name"
+            autoFocus
+            value={name}
+            onChange={(e) => {
+              setName(e.target.value);
+            }}
+          />
+        </label>
+        {name.trim() !== "" && !isValidName(name) && <p className="hint">Keep it to 30 characters.</p>}
+        <button type="submit" className="button primary" disabled={!isValidName(name) || pending}>
+          {pending ? "Joining…" : "Join"}
+        </button>
+        {error && <p role="alert">{error}</p>}
+      </form>
+    </>
   );
 }

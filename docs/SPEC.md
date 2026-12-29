@@ -116,8 +116,10 @@ participants
   unique (session_id, join_seq)
 
 claims
-  unit_id fk, participant_id fk, created_at
+  session_id fk, unit_id, participant_id, created_at
   primary key (unit_id, participant_id)
+  foreign key (unit_id, session_id) → units (id, session_id)
+  foreign key (participant_id, session_id) → participants (id, session_id)
 
 applied_actions                               -- idempotency (§7.3)
   session_id fk, action_id uuid, response jsonb, created_at
@@ -128,6 +130,8 @@ rate_limit_buckets
 ```
 
 All child rows use `ON DELETE CASCADE` from `sessions`, so expiry is a single delete.
+
+`claims` carries `session_id` so the composite foreign keys can require the unit and the participant to belong to the same session as the claim. A claim that mixed two sessions would make `computeSplit` throw on every snapshot of that session, so the database refuses it instead of relying on each caller to check.
 
 **Hook for the future version (not built):** later, a session gets a nullable `group_id` and participants get a nullable `person_id`. A locked session's obligations become ledger entries. Nothing in the MVP schema blocks this, and none of it is built now.
 
@@ -224,9 +228,10 @@ Input: units (`id`, `amountCents`), claims, participants (`id`, `joinSeq`), tax,
 
 ### 6.5 Live claiming (open)
 
-- Each unit is a row on screen: the unit's name and price, avatars or initials of claimers, and a highlighted state if you claimed it. Multi-unit lines show as grouped rows ("Beer 1 of 3").
-- Tapping sends `claim` or `unclaim` (§7.2). The UI updates optimistically and the server snapshot is authoritative.
+- Each unit is a row on screen: the unit's name and price, avatars or initials of claimers, and a highlighted state if you claimed it. Multi-unit lines show as grouped rows ("Beer 1 of 3"). A shared unit says "Split N ways": a fraction of its exact price, never a rounded per-person amount (D25).
+- Tapping sends `claim` or `unclaim` (§7.2), chosen from what the row shows at the time of the tap, never a toggle (D10). The UI updates optimistically and the server snapshot is authoritative. If the action is refused or fails, the tap is undone and the reason is shown.
 - A sticky footer shows **your running total** and the session-wide "Unclaimed: $X.XX".
+- The host's open view keeps the join QR code and link above the items, since people are still arriving while the host claims.
 - Host extras: a participant picker to claim on behalf of anyone, "Add phone-less person", "Remove participant" (only if they have no claims), and receipt edits within D26.
 
 ### 6.6 Lock and settle
@@ -279,13 +284,17 @@ GET    /ws?session=:id&token=…                         push channel
 
 `participantId` defaults to the caller; only the host may name someone else. The response is `{version, snapshot}` or a typed error (`not_host`, `wrong_status`, `unclaimed_units`, `has_claims`, `limit_exceeded`, …).
 
+For `claim` and `unclaim`: a guest naming anyone but themselves gets `403 not_host` before anything else is checked, so a guest can't probe which participant ids exist. Then `409 wrong_status` outside `open`, then `404 unknown_unit` or `404 unknown_participant` for an id not in this session. A malformed body is `400 invalid_request`. Claiming a unit you already claim, or unclaiming one you don't, succeeds and changes nothing but `version`. A refused action isn't recorded in `applied_actions`, so a retry of it is evaluated again.
+
+**Snapshot** (from `GET /snapshot`, every action response and, later, every push): the session's status and `version`, participants in join order, the receipt, units in receipt order, `claims` (`{unitId, participantId}` in unit order, then join order) and `split`: the server's `computeSplit` result (D12), or `null` while `draft`, which has no units yet. The snapshot is the same for every viewer, so it can be broadcast as is (D14).
+
 ### 7.3 Applying an action (one transaction)
 
 ```
 BEGIN
   INSERT INTO applied_actions (session_id, action_id) … ON CONFLICT DO NOTHING
     → on conflict: ROLLBACK and return the stored response (idempotent retry)
-  SELECT … FROM sessions WHERE id = $1 FOR UPDATE      -- serializes status checks + version bump
+  SELECT … FROM sessions WHERE id = $1 FOR NO KEY UPDATE  -- serializes status checks + version bump
   check permission + status
   apply the change (e.g. INSERT claim ON CONFLICT DO NOTHING)
   UPDATE sessions SET version = version + 1, last_activity_at = now() RETURNING version
@@ -295,6 +304,8 @@ COMMIT
 ```
 
 Locking the session row serializes writes **per session**. That's fine for ≤ 30 people tapping, and it means status checks such as "lock vs. a late claim" can't race. It's the only lock. Claims themselves stay commutative (D10), so the lock only orders writes; it never rejects a claim because someone else was faster.
+
+The lock is `FOR NO KEY UPDATE`, not `FOR UPDATE`. The `applied_actions` insert comes first, and its foreign key takes a `KEY SHARE` lock on the session row. `FOR UPDATE` conflicts with `KEY SHARE`, so two concurrent actions would each hold one and wait on the other: a deadlock. `FOR NO KEY UPDATE` still serializes writers against each other and is the lock the `version` update takes anyway.
 
 `NOTIFY` inside a transaction is delivered only on commit, so a broadcast can never get ahead of the data.
 
@@ -310,6 +321,7 @@ Locking the session row serializes writes **per session**. That's fine for ≤ 3
 
 - **Pending action queue:** each action keeps its `actionId` until acknowledged. Timeouts or network errors retry with the **same** ID and backoff.
 - **Optimistic state** = last server snapshot + pending actions, replayed through `split-math`. When a snapshot arrives, actions it already includes are dropped from pending.
+- **Newest snapshot wins:** answers to overlapping taps can arrive out of order, so a snapshot replaces the one shown only if its `version` is higher.
 - **Reconnect:** exponential backoff (0.5 s → 10 s cap, with jitter). Also reconnect on `visibilitychange` (phones suspend background tabs) and `online` events. A "Reconnecting…" banner appears after 2 s offline.
 
 ---

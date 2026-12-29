@@ -4,8 +4,9 @@ import { afterAll, describe, expect, it } from "vitest";
 import type { ActionResponse } from "../src/actions.js";
 import { buildApp } from "../src/app.js";
 import type { JoinResponse } from "../src/participants.js";
-import type { CreateSessionResponse, SessionStatus, Snapshot } from "../src/sessions.js";
+import type { SessionStatus, Snapshot } from "../src/sessions.js";
 import { testDatabaseUrl } from "./db.js";
+import { openSession as openBill } from "./fixtures.js";
 
 const pool = new pg.Pool({ connectionString: testDatabaseUrl });
 const app = buildApp({ pool });
@@ -17,9 +18,7 @@ afterAll(async () => {
 
 /** An open session with the host "Rahul" and one guest per name given. */
 async function openSession(...guests: string[]) {
-  const res = await app.inject({ method: "POST", url: "/api/sessions", payload: { displayName: "Rahul" } });
-  const s = res.json<CreateSessionResponse>();
-  await setStatus(s.sessionId, "open");
+  const s = await openBill(app);
   const joined: JoinResponse[] = [];
   for (const displayName of guests) {
     const j = await app.inject({

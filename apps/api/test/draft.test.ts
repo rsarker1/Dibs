@@ -5,6 +5,7 @@ import { buildApp } from "../src/app.js";
 import type { CreateSessionResponse, Snapshot } from "../src/sessions.js";
 import { hashToken, newToken } from "../src/tokens.js";
 import { testDatabaseUrl } from "./db.js";
+import { openSession } from "./fixtures.js";
 
 const pool = new pg.Pool({ connectionString: testDatabaseUrl });
 const app = buildApp({ pool });
@@ -145,14 +146,15 @@ describe("PUT /api/sessions/:id/draft", () => {
   });
 
   it.each(["open", "locked"])("rejects edits once the session is %s with wrong_status", async (status) => {
-    const { sessionId, hostToken } = await createSession();
-    await pool.query("UPDATE sessions SET status = $2 WHERE id = $1", [sessionId, status]);
+    const { sessionId, hostToken } = await openSession(app);
+    if (status === "locked") await pool.query("UPDATE sessions SET status = 'locked' WHERE id = $1", [sessionId]);
+    const before = await snapshot(sessionId, hostToken);
 
     const res = await putDraft(sessionId, hostToken, receipt);
 
     expect(res.statusCode).toBe(409);
     expect(res.json()).toEqual({ error: "wrong_status" });
-    expect((await snapshot(sessionId, hostToken)).receipt.lines).toEqual([]);
+    expect(await snapshot(sessionId, hostToken)).toEqual(before);
   });
 
   it.each([

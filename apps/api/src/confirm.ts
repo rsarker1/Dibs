@@ -26,7 +26,7 @@ export function confirmRoutes(app: FastifyInstance, pool: Pool): void {
       await client.query("BEGIN");
       // Serializes against draft saves and other confirms: one confirm wins, the rest see `open`.
       const { rows } = await client.query<{ status: SessionStatus; version: string }>(
-        "SELECT status, version FROM sessions WHERE id = $1 FOR UPDATE",
+        "SELECT status, version FROM sessions WHERE id = $1 FOR NO KEY UPDATE",
         [sessionId],
       );
       const session = rows[0];

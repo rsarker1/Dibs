@@ -36,6 +36,8 @@ function fakeServer(start: { status?: Snapshot["status"]; draft?: Draft; confirm
     ],
     receipt: withIds(start.draft ?? valid),
     units: [],
+    claims: [],
+    split: null,
   };
   vi.stubGlobal(
     "fetch",

@@ -46,6 +46,8 @@ function fakeServer(start: { status?: Snapshot["status"]; others?: SnapshotParti
       tip: { mode: "percent", bps: 0 },
     },
     units: [],
+    claims: [],
+    split: null,
   });
   const suffixFor = (name: string, self: string | null) => {
     const same = server.participants.filter((p) => p.id !== self && p.displayName.toLowerCase() === name.toLowerCase());

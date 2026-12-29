@@ -64,7 +64,7 @@ export function draftRoutes(app: FastifyInstance, pool: Pool): void {
       await client.query("BEGIN");
       // Locks the session row so a concurrent confirm can't slip between the check and the write.
       const { rows } = await client.query<{ status: SessionStatus }>(
-        "SELECT status FROM sessions WHERE id = $1 FOR UPDATE",
+        "SELECT status FROM sessions WHERE id = $1 FOR NO KEY UPDATE",
         [sessionId],
       );
       if (rows[0]?.status !== "draft") {
